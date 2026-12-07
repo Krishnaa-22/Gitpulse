@@ -1,0 +1,24 @@
+"use client";
+import {useState} from "react";
+import {useRouter} from "next/navigation";
+import {api} from "@/lib/api";
+import {GitPullRequest,Play,UserRoundSearch,FolderGit2,Terminal,Check} from "@/components/icons";
+type Mode="repo"|"developer"|"pr";type After="overview"|"chat"|"review"|"changelog";
+const stages=["CONNECTING_TO_GITHUB","FETCHING_REPOSITORY","PARSING_SOURCE_TREE","BUILDING_DEPENDENCY_GRAPH","GENERATING_EMBEDDINGS","RUNNING_AI_REVIEW","COMPLETE"];
+export default function AnalyzeBox({initial="repo",compact=false,after="overview"}:{initial?:Mode;compact?:boolean;after?:After}){
+ const router=useRouter();const [mode,setMode]=useState<Mode>(initial);const [value,setValue]=useState("");const [err,setErr]=useState("");const [busy,setBusy]=useState(false);const [progress,setProgress]=useState<any>(null);
+ async function run(){setErr("");setBusy(true);try{
+   if(mode==="developer"){const d=await api.analyzeDeveloper(value.trim());router.push(`/developer/${encodeURIComponent(d.username)}`);return}
+   if(mode==="pr"){sessionStorage.setItem("gp-pr-url",value.trim());router.push(`/repositories?mode=pr&run=1`);return}
+   const r=await api.analyzeRepo(value.trim());setProgress({task_id:r.task_id,stage:"PENDING",percent:0,message:"Analysis queued in local engine"});poll(r.task_id,r.owner,r.repo)
+ }catch(e:any){setErr(e.message||"Analysis failed");setBusy(false)}}
+ async function poll(id:string,o:string,r:string){for(let i=0;i<240;i++){await new Promise(x=>setTimeout(x,850));try{const p=await api.repoTask(id);setProgress(p);if(p.status==="success"){const base=`/repository/${o}/${r}`;router.push(after==="overview"?base:`${base}/${after}`);return}if(p.status==="failed")throw new Error(p.error||"Analysis failed")}catch(e:any){setErr(e.message);setBusy(false);return}}setErr("Analysis is taking longer than expected. Open Activity or retry.");setBusy(false)}
+ const ph=mode==="repo"?"https://github.com/owner/repository":mode==="developer"?"GitHub username":"https://github.com/owner/repo/pull/148";
+ const current=Math.max(0,stages.indexOf(progress?.stage||"PENDING"));
+ return <div className={`gp-analyze ${compact?"compact":""}`}><div className="gp-analyze-box">
+   <div className="gp-analyze-toolbar"><div className="gp-mode-switch">{([ ["repo","Repository",FolderGit2],["developer","Developer",UserRoundSearch],["pr","Pull Request",GitPullRequest] ] as const).map(([m,l,I])=><button key={m} className={`gp-mode ${mode===m?"active":""}`} onClick={()=>{setMode(m);setErr("");setProgress(null)}}><I size={14}/>{l}</button>)}</div><span className="gp-analyze-runtime"><span className="gp-live-dot small"/><Terminal size={12}/>local analysis engine</span></div>
+   {!progress&&<div className="gp-analyze-body"><div className="gp-analyze-prompt"><strong>{mode==="repo"?"Analyze a GitHub repository":mode==="developer"?"Profile a public developer":"Inspect pull-request impact"}</strong><span>{mode==="repo"?"Paste a public repository URL. GitPulse will map structure, dependencies and build a searchable local index.":mode==="developer"?"Use a GitHub username to build an evidence-backed public engineering profile.":"Paste a GitHub pull-request URL to trace changed files, modules and blast radius."}</span></div><div className="gp-analyze-inputrow"><input aria-label="Analysis target" className="gp-input mono" value={value} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!busy&&value.trim())run()}} placeholder={ph}/><button className="gp-btn gp-btn-primary gp-analyze-submit" disabled={busy||!value.trim()} onClick={run}>{busy?"Working…":<><Play size={14}/>Analyze</>}</button></div></div>}
+   {progress&&<div className="gp-progress"><div className="gp-between"><div><div className="gp-section-kicker">Live pipeline</div><div className="gp-section-title gp-progress-title">Building repository intelligence</div><div className="gp-list-meta">{progress.message||"Working locally…"}</div></div><span className="gp-progress-percent">{progress.percent||0}%</span></div><div className="gp-progress-track"><div style={{width:`${progress.percent||0}%`}}><i/></div></div><div className="gp-progress-pipeline">{stages.map((s,idx)=>{const done=idx<current||progress.stage==="COMPLETE";const active=idx===current&&progress.stage!=="COMPLETE";return <div className={`gp-pipeline-stage ${done?"done":""} ${active?"current":""}`} key={s}><div className="gp-pipeline-marker">{done?<Check size={10}/>:<span/>}</div><span>{friendly(s)}</span>{idx<stages.length-1&&<i className="gp-pipeline-link"/>}</div>})}</div></div>}
+ </div>{err&&<div className="gp-error" style={{marginTop:10}}>{err}</div>}</div>
+}
+function friendly(s:string){return ({PENDING:"Queued",CONNECTING_TO_GITHUB:"Connect",FETCHING_REPOSITORY:"Fetch",PARSING_SOURCE_TREE:"Parse",BUILDING_DEPENDENCY_GRAPH:"Graph",GENERATING_EMBEDDINGS:"Index",RUNNING_AI_REVIEW:"Review",COMPLETE:"Ready",FAILED:"Failed"} as any)[s]||s.replaceAll("_"," ")}
